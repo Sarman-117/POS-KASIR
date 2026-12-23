@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>POS Kasir Pusat</title>
+  <link rel="manifest" href="./manifest.json" />
+<meta name="theme-color" content="#0f172a" />
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #1f2937; }
+    header { background: #0f172a; color: #fff; padding: 14px 16px; font-weight: 700; }
+    nav { display: flex; background: #fff; border-bottom: 1px solid #e5e7eb; }
+    nav button { flex: 1; padding: 12px; border: 0; background: none; font-weight: 600; cursor: pointer; }
+    nav button.active { border-bottom: 3px solid #2563eb; color: #2563eb; }
+    main { padding: 14px; max-width: 720px; margin: auto; }
+    .card { background: #fff; border-radius: 10px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    input, select, button.btn { width: 100%; box-sizing: border-box; padding: 10px; margin-top: 6px; margin-bottom: 10px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 14px; }
+    button.btn { background: #2563eb; color: #fff; border: 0; font-weight: 600; cursor: pointer; }
+    button.btn.sec { background: #475569; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: left; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; background: #e2e8f0; }
+  </style>
+</head>
+<body>
+  <header>POS Kasir — Cabang Offline-First</header>
+  <nav>
+    <button id="tab-pos" class="active" onclick="showTab('pos')">Kasir</button>
+    <button id="tab-prod" onclick="showTab('prod')">Produk</button>
+    <button id="tab-book" onclick="showTab('book')">Pembukuan</button>
+    <button id="tab-srv" onclick="showTab('srv')">Server</button>
+  </nav>
+  <main>
+    <section id="view-pos">
+      <div class="card">
+        <h3>Transaksi Baru</h3>
+        <select id="pos-prod"></select>
+        <input id="pos-qty" type="number" min="1" value="1" placeholder="Jumlah" />
+        <button class="btn" onclick="addToCart()">Tambah ke Keranjang</button>
+        <table><thead><tr><th>Item</th><th>Qty</th><th>Subtotal</th></tr></thead><tbody id="cart-body"></tbody></table>
+        <p><strong>Total: Rp <span id="cart-total">0</span></strong></p>
+        <input id="pos-paid" type="number" placeholder="Uang bayar (Rp)" />
+        <button class="btn" onclick="checkout()">Simpan Transaksi</button>
+      </div>
+    </section>
+
+    <section id="view-prod" style="display:none">
+      <div class="card">
+        <h3>Tambah / Update Produk</h3>
+        <input id="p-sku" placeholder="SKU (contoh: BRG-001)" />
+        <input id="p-name" placeholder="Nama produk" />
+        <input id="p-cat" placeholder="Kategori" />
+        <input id="p-hpp" type="number" placeholder="HPP" />
+        <input id="p-price" type="number" placeholder="Harga jual" />
+        <input id="p-stock" type="number" placeholder="Stok" />
+        <button class="btn" onclick="saveProduct()">Simpan Produk</button>
+      </div>
+      <div class="card">
+        <h3>Daftar Produk</h3>
+        <table><thead><tr><th>SKU</th><th>Nama</th><th>Harga</th><th>Stok</th></tr></thead><tbody id="prod-body"></tbody></table>
+      </div>
+    </section>
+
+    <section id="view-book" style="display:none">
+      <div class="card">
+        <h3>Kas Masuk / Keluar</h3>
+        <select id="cb-type"><option value="IN">Kas Masuk</option><option value="OUT">Kas Keluar</option></select>
+        <input id="cb-cat" placeholder="Kategori (contoh: Operasional)" />
+        <input id="cb-amt" type="number" placeholder="Nominal" />
+        <input id="cb-note" placeholder="Catatan" />
+        <button class="btn" onclick="addCashbook()">Catat Kas</button>
+      </div>
+      <div class="card">
+        <h3>Riwayat Transaksi</h3>
+        <table><thead><tr><th>ID</th><th>Total</th><th>Metode</th></tr></thead><tbody id="tx-body"></tbody></table>
+      </div>
+    </section>
+
+    <section id="view-srv" style="display:none">
+      <div class="card">
+        <h3>Konfigurasi Server Pusat</h3>
+        <span id="srv-status" class="badge">OFFLINE</span>
+        <input id="srv-url" placeholder="URL Web App (/exec)" />
+        <input id="srv-key" placeholder="API_KEY (samakan dengan Kode.gs)" />
+        <input id="srv-branch" placeholder="ID Cabang (contoh: CAB-01)" value="CAB-01" />
+        <input id="srv-cashier" placeholder="Nama Kasir" value="Kasir 1" />
+        <button class="btn" onclick="saveConfig()">Simpan Konfigurasi</button>
+        <button class="btn sec" onclick="pingServer()">Tes Koneksi</button>
+        <button class="btn" onclick="syncUp()">Kirim ke Server</button>
+        <button class="btn sec" onclick="pullDown()">Tarik dari Server</button>
+        <pre id="srv-log" style="font-size:12px;white-space:pre-wrap;"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const DB_KEY = 'POS_STATE_V1';
+    let state = JSON.parse(localStorage.getItem(DB_KEY) || 'null') || {
+      config: { url: '', key: '', branch_id: 'CAB-01', cashier: 'Kasir 1' },
+      products: [],
+      transactions: [],
+      cashbook: [],
+      cart: []
+    };
+
+    function saveState() { localStorage.setItem(DB_KEY, JSON.stringify(state)); renderAll(); }
+    function logSrv(msg) { document.getElementById('srv-log').textContent = msg; }
+
+    function showTab(t) {
+      ['pos','prod','book','srv'].forEach(id => {
+        document.getElementById('view-' + id).style.display = id === t ? 'block' : 'none';
+        document.getElementById('tab-' + id).classList.toggle('active', id === t);
+      });
+    }
+
+    function saveProduct() {
+      const p = {
+        sku: p_sku.value.trim(), name: p_name.value.trim(), category: p_cat.value.trim() || 'Umum',
+        hpp: Number(p_hpp.value || 0), price: Number(p_price.value || 0), stock: Number(p_stock.value || 0),
+        min_stock: 5, updated_at: new Date().toISOString()
+      };
+      if (!p.sku || !p.name) return alert('SKU dan nama wajib diisi');
+      const i = state.products.findIndex(x => x.sku === p.sku);
+      if (i >= 0) state.products[i] = p; else state.products.push(p);
+      saveState();
+    }
+    const p_sku = document.getElementById('p-sku'), p_name = document.getElementById('p-name'),
+          p_cat = document.getElementById('p-cat'), p_hpp = document.getElementById('p-hpp'),
+          p_price = document.getElementById('p-price'), p_stock = document.getElementById('p-stock');
+
+    function addToCart() {
+      const sku = document.getElementById('pos-prod').value;
+      const qty = Number(document.getElementById('pos-qty').value || 1);
+      const prod = state.products.find(x => x.sku === sku);
+      if (!prod) return alert('Pilih produk dulu');
+      const existing = state.cart.find(c => c.sku === sku);
+      if (existing) existing.qty += qty;
+      else state.cart.push({ sku: prod.sku, name: prod.name, hpp: prod.hpp, price: prod.price, qty });
+      renderCart();
+    }
+
+    function renderCart() {
+      const body = document.getElementById('cart-body');
+      let total = 0;
+      body.innerHTML = state.cart.map(c => {
+        const sub = c.qty * c.price; total += sub;
+        return `<tr><td>${c.name}</td><td>${c.qty}</td><td>${sub.toLocaleString('id-ID')}</td></tr>`;
+      }).join('');
+      document.getElementById('cart-total').textContent = total.toLocaleString('id-ID');
+    }
+
+    function checkout() {
+      if (!state.cart.length) return alert('Keranjang kosong');
+      const subtotal = state.cart.reduce((s, c) => s + c.qty * c.price, 0);
+      const paid = Number(document.getElementById('pos-paid').value || subtotal);
+      const tx = {
+        tx_id: 'TX-' + Date.now(), timestamp: new Date().toISOString(),
+        branch_id: state.config.branch_id, cashier: state.config.cashier,
+        subtotal, discount: 0, total: subtotal, paid, change: Math.max(0, paid - subtotal),
+        method: 'CASH', status: 'COMPLETED', items: state.cart.map(c => ({ ...c }))
+      };
+      tx.items.forEach(it => {
+        const pr = state.products.find(p => p.sku === it.sku);
+        if (pr) { pr.stock = Math.max(0, pr.stock - it.qty); pr.updated_at = new Date().toISOString(); }
+      });
+      state.transactions.push(tx);
+      state.cashbook.push({
+        entry_id: 'CB-' + Date.now(), timestamp: tx.timestamp, branch_id: tx.branch_id,
+        type: 'IN', category: 'Penjualan', amount: tx.total, note: tx.tx_id
+      });
+      state.cart = [];
+      document.getElementById('pos-paid').value = '';
+      saveState();
+      alert('Transaksi tersimpan. Kembalian: Rp ' + tx.change.toLocaleString('id-ID'));
+    }
+
+    function addCashbook() {
+      const amt = Number(document.getElementById('cb-amt').value || 0);
+      if (!amt) return alert('Nominal wajib diisi');
+      state.cashbook.push({
+        entry_id: 'CB-' + Date.now(), timestamp: new Date().toISOString(),
+        branch_id: state.config.branch_id, type: document.getElementById('cb-type').value,
+        category: document.getElementById('cb-cat').value || 'Umum', amount: amt,
+        note: document.getElementById('cb-note').value || ''
+      });
+      saveState();
+    }
+
+    function saveConfig() {
+      state.config = {
+        url: document.getElementById('srv-url').value.trim(),
+        key: document.getElementById('srv-key').value.trim(),
+        branch_id: document.getElementById('srv-branch').value.trim() || 'CAB-01',
+        cashier: document.getElementById('srv-cashier').value.trim() || 'Kasir 1'
+      };
+      saveState();
+      alert('Konfigurasi disimpan');
+    }
+
+    async function pingServer() {
+      try {
+        const res = await fetch(`${state.config.url}?action=ping&key=${encodeURIComponent(state.config.key)}`);
+        const data = await res.json();
+        document.getElementById('srv-status').textContent = data.ok ? 'ONLINE' : 'ERROR';
+        logSrv(JSON.stringify(data, null, 2));
+      } catch (e) { logSrv('Gagal ping: ' + e.message); }
+    }
+
+    async function syncUp() {
+      try {
+        const res = await fetch(state.config.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'sync_batch', key: state.config.key,
+            products: state.products, transactions: state.transactions, cashbook: state.cashbook
+          })
+        });
+        const data = await res.json();
+        logSrv(JSON.stringify(data, null, 2));
+      } catch (e) { logSrv('Gagal kirim: ' + e.message); }
+    }
+
+    async function pullDown() {
+      try {
+        const res = await fetch(`${state.config.url}?action=pull_all&key=${encodeURIComponent(state.config.key)}`);
+        const data = await res.json();
+        if (data.ok) {
+          if (Array.isArray(data.products) && data.products.length) state.products = data.products;
+          if (Array.isArray(data.transactions) && data.transactions.length) state.transactions = data.transactions;
+          if (Array.isArray(data.cashbook) && data.cashbook.length) state.cashbook = data.cashbook;
+          saveState();
+        }
+        logSrv(JSON.stringify(data, null, 2));
+      } catch (e) { logSrv('Gagal tarik: ' + e.message); }
+    }
+
+    function renderAll() {
+      document.getElementById('srv-url').value = state.config.url || '';
+      document.getElementById('srv-key').value = state.config.key || '';
+      document.getElementById('srv-branch').value = state.config.branch_id || 'CAB-01';
+      document.getElementById('srv-cashier').value = state.config.cashier || 'Kasir 1';
+
+      document.getElementById('pos-prod').innerHTML = state.products.map(p =>
+        `<option value="${p.sku}">${p.name} (Stok: ${p.stock} - Rp ${Number(p.price).toLocaleString('id-ID')})</option>`
+      ).join('');
+
+      document.getElementById('prod-body').innerHTML = state.products.map(p =>
+        `<tr><td>${p.sku}</td><td>${p.name}</td><td>${Number(p.price).toLocaleString('id-ID')}</td><td>${p.stock}</td></tr>`
+      ).join('');
+
+      document.getElementById('tx-body').innerHTML = state.transactions.slice().reverse().map(t =>
+        `<tr><td>${t.tx_id}</td><td>${Number(t.total).toLocaleString('id-ID')}</td><td>${t.method}</td></tr>`
+      ).join('');
+      renderCart();
+    }
+    renderAll();
+    if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+  </script>
+</body>
+</html>
